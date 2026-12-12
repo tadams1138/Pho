@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -39,6 +40,10 @@ public class ConfigHistoryServiceTests
                 _revisions.Remove(key);
             return Task.CompletedTask;
         }
+
+        public Task<IReadOnlyList<ConfigRevisionInfo>> ListRevisionsAsync()
+            => Task.FromResult<IReadOnlyList<ConfigRevisionInfo>>(_revisions.Keys.Order()
+                .Select(k => new ConfigRevisionInfo(k, DateTimeOffset.UnixEpoch, $"revision {k}")).ToList());
 
         public Task<ConfigSnapshot?> GetRevisionSnapshotAsync(int sequence)
             => Task.FromResult(_revisions.TryGetValue(sequence, out var names) ? Snapshot(names) : null);

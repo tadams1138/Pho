@@ -3,7 +3,7 @@
 ## Summary
 Make Pho's admin UI easy for browser agents (e.g. Claude in Chrome) to understand and
 operate: semantic, accessible markup; a visible Help page also served as `/llms.txt`; and
-a pointer to the MCP endpoint (#1) for heavier work. No hidden instructions.
+a pointer to the MCP endpoint (SPEC.md F13, `/mcp`) for heavier work. No hidden instructions.
 
 ## Motivation
 Users will drive Pho through browser-agent plugins. Those agents read the page mostly

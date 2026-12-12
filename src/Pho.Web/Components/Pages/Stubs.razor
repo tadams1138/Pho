@@ -3,9 +3,8 @@
 @implements IDisposable
 @inject StubService StubSvc
 @inject GroupService GroupSvc
-@inject TreeEditService TreeEdit
 @inject ConfigHistoryService History
-@inject IConfigPorter Porter
+@inject ConfigurationCommands Commands
 @inject NavigationManager Nav
 @inject IJSRuntime JS
 
@@ -215,12 +214,6 @@
         _canRedo = await History.CanRedoAsync();
     }
 
-    private async Task RecordAndReloadAsync(string summary)
-    {
-        await History.RecordAsync(summary);
-        await LoadAsync();
-    }
-
     private IReadOnlyList<GroupOption> GroupOptions()
         => TreeFlattener.Flatten(GroupTree.Build(_groups, Array.Empty<Stub>()))
             .Where(row => row.Kind == TreeRowKind.Group)
@@ -407,34 +400,25 @@
     {
         if (_draft is null) return true;
 
-        // A stub left unnamed is saved under its method and path, so the first save needs no typing.
-        _draft.ApplyDefaultName();
-
-        _errors = _draft.Validate();
-        if (_errors.Count > 0) return false;
-
-        if (_draft.Id is Guid id)
+        // Validation, the default name for an unnamed stub and the history revision all live in the
+        // command, shared with the agent interface.
+        Stub saved;
+        try
         {
-            var stub = await StubSvc.GetAsync(id);
-            if (stub is null) return false;
-
-            _draft.ApplyTo(stub);
-            await StubSvc.UpdateAsync(stub);
+            saved = await Commands.SaveStubAsync(_draft);
         }
-        else
+        catch (CommandRejectedException ex)
         {
-            var created = await StubSvc.CreateAsync(_draft.ToStub());
-            _draft = StubDraft.From(created);
+            _errors = ex.Errors;
+            return false;
         }
 
+        _draft = StubDraft.From(saved);
         _baseline = _draft.Clone();
-        if (_draft.Id is Guid savedId)
-        {
-            _selection = TreeSelection.Empty.SelectOnly(savedId);
-            _activeId = savedId;
-        }
+        _selection = TreeSelection.Empty.SelectOnly(saved.Id);
+        _activeId = saved.Id;
 
-        await RecordAndReloadAsync($"Saved stub '{_draft.Name}'");
+        await LoadAsync();
 
         return true;
     }
@@ -443,10 +427,10 @@
     {
         if (_draft?.Id is not Guid id) return;
 
-        var copy = await StubSvc.DuplicateAsync(id);
+        var copy = await Commands.DuplicateStubAsync(id);
         _selection = TreeSelection.Empty.SelectOnly(copy.Id);
         _activeId = copy.Id;
-        await RecordAndReloadAsync($"Duplicated stub '{copy.Name}'");
+        await LoadAsync();
         SyncEditorToSelection();
     });
 
@@ -462,13 +446,9 @@
         var targets = SelectedStubs().Where(s => s.Enabled != enabled).ToList();
         if (targets.Count == 0) return;
 
-        foreach (var stub in targets) await StubSvc.SetEnabledAsync(stub.Id, enabled);
-
         // One revision for the whole batch, so undo puts them all back together.
-        var verb = enabled ? "Enabled" : "Disabled";
-        await RecordAndReloadAsync(targets.Count == 1
-            ? $"{verb} stub '{StubLabel.For(targets[0])}'"
-            : $"{verb} {targets.Count} stubs");
+        await Commands.SetEnabledAsync(targets.Select(t => t.Id).ToList(), enabled);
+        await LoadAsync();
 
         // Keep an open, unedited editor in step with the change.
         if (_draft is { Id: Guid id } && targets.Any(t => t.Id == id) && !IsDirty) SyncEditorToSelection();
@@ -480,19 +460,15 @@
     {
         if (string.IsNullOrWhiteSpace(_newGroupName)) return;
 
-        var name = _newGroupName.Trim();
         var parentId = _newGroupParentId;
-        var parentName = parentId is Guid p ? _groups.FirstOrDefault(g => g.Id == p)?.Name : null;
 
-        await GroupSvc.CreateAsync(name, parentId);
+        await Commands.AddGroupAsync(_newGroupName, parentId);
 
         // Make sure the new group is visible rather than hidden inside a collapsed parent.
         if (parentId is Guid parent) _collapsed.Remove(parent);
 
         _newGroupName = "";
-        await RecordAndReloadAsync(parentName is null
-            ? $"Added group '{name}'"
-            : $"Added group '{name}' inside '{parentName}'");
+        await LoadAsync();
     }
 
     private void RequestDelete()
@@ -507,13 +483,13 @@
     {
         _deletePlan = null;
 
-        var plan = await TreeEdit.DeleteAsync(_selection.Ids);
+        await Commands.DeleteAsync(_selection.Ids);
         _selection = TreeSelection.Empty;
         _activeId = null;
         _draft = null;
         _baseline = null;
 
-        await RecordAndReloadAsync($"Deleted {plan.Describe()}");
+        await LoadAsync();
     }
 
     private async Task OnDropAsync(RowDrop drop)
@@ -525,32 +501,26 @@
             ? _selection.Ids.ToList()
             : new List<Guid> { drop.Dragged.Id };
 
-        var destination = targetGroupId is Guid target
-            ? $"'{_groups.First(g => g.Id == target).Name}'"
-            : "the top level";
-
-        var moved = await TreeEdit.MoveAsync(moving, targetGroupId);
+        var moved = await Commands.MoveAsync(moving, targetGroupId);
         if (moved == 0) return;
 
         if (targetGroupId is Guid group) _collapsed.Remove(group);
 
-        await RecordAndReloadAsync(moved == 1
-            ? $"Moved '{drop.Dragged.Label}' to {destination}"
-            : $"Moved {moved} rows to {destination}");
+        await LoadAsync();
     }
 
     // ---- history and backup ----------------------------------------------------------------
 
     private Task UndoAsync() => GuardAsync(async () =>
     {
-        await History.UndoAsync();
+        await Commands.UndoAsync();
         await LoadAsync();
         SyncEditorToSelection();
     });
 
     private Task RedoAsync() => GuardAsync(async () =>
     {
-        await History.RedoAsync();
+        await Commands.RedoAsync();
         await LoadAsync();
         SyncEditorToSelection();
     });
@@ -561,8 +531,7 @@
         {
             using var reader = new StreamReader(e.File.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024));
             var json = await reader.ReadToEndAsync();
-            await Porter.ImportJsonAsync(json, _importMode);
-            await History.RecordAsync($"Imported configuration ({_importMode})");
+            await Commands.ImportAsync(json, _importMode);
 
             _importError = null;
             _selection = TreeSelection.Empty;

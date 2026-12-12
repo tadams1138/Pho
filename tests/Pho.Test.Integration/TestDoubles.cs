@@ -51,6 +51,8 @@ public sealed class FakeReceivedRequestLog : IReceivedRequestLog
         return Task.FromResult(new PagedResult<ReceivedRequest>(items, items.Count, page, pageSize));
     }
 
+    public Task<ReceivedRequest?> GetAsync(Guid id) => Task.FromResult(Records.FirstOrDefault(r => r.Id == id));
+
     public Task ClearAsync() { Records.Clear(); return Task.CompletedTask; }
 }
 
@@ -71,6 +73,8 @@ public sealed class FakeConfigHistoryStore : IConfigHistoryStore
     public Task AppendRevisionAsync(int sequence, string summary, ConfigSnapshot snapshot) => Task.CompletedTask;
     public Task TruncateAfterAsync(int sequence) => Task.CompletedTask;
     public Task<ConfigSnapshot?> GetRevisionSnapshotAsync(int sequence) => Task.FromResult<ConfigSnapshot?>(null);
+    public Task<IReadOnlyList<ConfigRevisionInfo>> ListRevisionsAsync()
+        => Task.FromResult<IReadOnlyList<ConfigRevisionInfo>>(Array.Empty<ConfigRevisionInfo>());
 }
 
 /// <summary>In-memory group repository for admin-UI tests.</summary>

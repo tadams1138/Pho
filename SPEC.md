@@ -31,7 +31,9 @@ comparable to WireMock, Mockoon and MockServer, with a browser-based authoring e
 A test author defines fake endpoints — **stubs** — in a web-based admin interface. Each stub is
 a rule: "when a request looks like *this*, respond with *that*". The system under test sends its
 ordinary HTTP requests to Pho's mock-serving surface and receives the configured responses. Pho
-records every request it receives there, so the author can see exactly what was called.
+records every request it receives there, so the author can see exactly what was called. AI agents
+working for a test author can do everything the admin interface offers through Pho's **agent
+interface** (F13).
 
 **The problem it solves.** Code that depends on external web services is slow, flaky and hard
 to control in tests: the real service may be unavailable, rate-limited or non-deterministic, and
@@ -56,19 +58,20 @@ the same endpoint without editing test code.
 - Export of the whole mock configuration to a file, and import from such a file.
 - Persistent storage that survives restarts, and configurable retention of received requests.
 - A single shared instance: one global set of stubs for everyone.
+- An agent interface through which AI agents do everything the admin interface offers (F13).
 
 ### 2.2 Not in scope (candidates for later versions)
 
-- A programmatic configuration or verification interface for tests (creating or resetting
-  stubs, or asserting on received requests, from code). Authoring and verification happen in the
-  admin interface only.
+- A programmatic configuration or verification interface for test code (creating or resetting
+  stubs, or asserting on received requests, from a test). Authoring and verification happen in the
+  admin interface, or through the agent interface (F13), which is meant for AI agents.
 - Loading stub definitions from files automatically at start-up ("configuration as code"),
   distinct from manual export and import.
 - Generating stubs from an API description document (for example OpenAPI).
 - Stateful scenarios (a different response on the Nth call, state machines).
 - Artificial latency and fault injection (delays, dropped connections).
 - Per-session or namespaced isolation for parallel test suites.
-- Authentication on the admin interface (see section 3).
+- Authentication on the admin interface or the agent interface (see section 3).
 - Response templating that echoes request data into the response.
 - Per-stub history views or reverting a single stub in isolation (see 5.8).
 - A configurable no-match response.
@@ -79,6 +82,9 @@ the same endpoint without editing test code.
 
 - **Test author** (developer or QA engineer) — the only interactive user. Creates and manages
   stubs in the admin interface and inspects received requests to verify behavior.
+- **AI agent** — a non-human author working for a test author (for example a coding assistant).
+  It connects to the agent interface and does what a test author does in the admin interface:
+  sets up stubs for a test run, inspects what the system under test sent, tidies up afterwards.
 - **System under test** — a non-human client: the application or test process whose HTTP
   requests Pho answers. It never authenticates and never configures anything; it simply sends
   requests to the mock-serving surface and receives responses.
@@ -96,17 +102,20 @@ the same endpoint without editing test code.
   admin interface only, never to served mocks.
 - **U-4** The design must not preclude placing an authentication layer (a directory-service
   sign-in is the expected candidate) in front of the admin interface in a later version.
+- **U-5** The agent interface is **anonymous** too: an agent connects without credentials and has
+  the same single role (U-1). Anything an agent states about itself is unverified.
 
 ## 4. Product decisions
 
 These decisions are settled and shape the rest of the specification.
 
-- **D-1 Verification is human-observed only.** Received requests are inspected by a person in
-  the admin interface. There is no programmatic query interface and none is planned; automated
-  tests do not assert on received requests from code.
-- **D-2 No public authoring interface.** Stubs, groups, history and backups are managed only
-  through the admin interface. The only public, machine-facing surface is the mock-serving
-  surface.
+- **D-1 Verification is by inspection.** Received requests are inspected by a person in the
+  admin interface, or read by an AI agent through the agent interface (F13). There is no
+  interface for test code to assert on received requests, and none is planned.
+- **D-2 Two ways to author, one behavior.** Stubs, groups, history and backups are managed through
+  the admin interface, or by AI agents through the agent interface (F13). Both make exactly the
+  same changes with the same validation and share one history. There is no other authoring
+  interface; besides these, the only machine-facing surface is the mock-serving surface.
 - **D-3 Stubs have no priority or ordering.** A request is expected to match at most one
   enabled stub. When several enabled stubs match one request, that is a configuration error that
   Pho reports; it never silently picks a winner (see 6.2).
@@ -488,7 +497,8 @@ For each request:
   ambiguous request matched (the log and the 500 response body do, M-8).
 - **F5.8 Clear.** The author can clear the log; the view is then empty. Clearing is not part of
   configuration history and cannot be undone.
-- **F5.9** Verification is human-observed only (D-1).
+- **F5.9** Verification is by inspection (D-1): a person in this view, or an agent through the
+  agent interface, which also offers every received request in full (F13.8).
 
 ### F6 — Undo and redo configuration changes
 
@@ -618,6 +628,59 @@ by hand.
   invalid base64, base64 without a scheme, or decoded text with no colon — offers no decoded
   reading and is treated as an ordinary value.
 
+### F13 — Agent access
+
+AI agents connect to Pho and do everything a test author can do in the admin interface.
+
+- **F13.1 Connecting.** Pho offers an **agent interface** that speaks the Model Context Protocol
+  (MCP), the open standard through which AI agents use external tools. An agent connects with no
+  credentials (U-5). The interface is always on.
+- **F13.2 Where it is.** The agent interface is part of the admin interface: it is reached at the
+  admin interface's address, and under its sub-path behind a reverse proxy (9.2). It is never part
+  of the mock-serving surface, so it can never collide with a stub (N-2), and agent traffic is
+  never recorded as received requests.
+- **F13.3 Every operation.** An agent can:
+  - list the stub tree (every group with its parent, every stub with its group, label, method,
+    path and enabled state) and read one stub's full definition;
+  - create a stub, update a stub (replacing its whole definition), and duplicate a stub (F1.8);
+  - enable or disable stubs, delete stubs and groups, and move stubs and groups into a group or
+    to the top level — several at once, where naming a group covers everything inside it, at any
+    depth;
+  - add a group at the top level or inside another group;
+  - read the configuration history, undo and redo (F13.7);
+  - list, read and clear received requests (F13.8);
+  - export the configuration and import a file, replacing everything or merging (F7);
+  - format and validate a JSON or XML body (F8) and build the header rule that matches HTTP Basic
+    credentials (F12).
+  Purely visual features — themes, keyboard navigation of the tree, spell-check hints — have no
+  agent counterpart. Renaming a group is not offered, because the admin interface does not offer
+  it either.
+- **F13.4 Same behavior as the admin interface.** Every change an agent makes is validated
+  exactly as the admin interface validates it, a stub saved without a name is named after its
+  method and path (F1.4), and the change is recorded as one configuration revision with the same
+  summary the admin interface would record (H-1, H-2). History is shared: undo and redo, from
+  either side, act on the latest change made by anyone (Y-9).
+- **F13.5 Refusals.** Invalid input — a stub the editor would refuse, an unknown stub, group or
+  received-request identity, a file that cannot be imported — is refused with a message giving
+  the reason, the same message the admin interface shows where it has one, and changes nothing.
+- **F13.6 Changes that change nothing.** Enabling stubs that are already enabled, or a move in
+  which nothing actually moves, records no revision. Moves that are impossible (a group into
+  itself or into one of its own descendants) are skipped. The agent is told how many stubs or
+  rows actually changed.
+- **F13.7 History.** An agent can read the list of every configuration revision — its sequence
+  position, time and summary — with the current position marked, and whether undo and redo are
+  available. Undo and redo tell the agent the history afterwards.
+- **F13.8 Received requests.** An agent can list received requests newest first, filtered by
+  method and by URL-path substring, in pages of up to 200; read one in full — time received,
+  method, path, query, every header, the whole body, the match outcome, the identities of the
+  matched stubs and the status returned; and clear the log (F5.8).
+- **F13.9 Context.** Besides acting, an agent can load read-only views as context: the stub
+  tree, one stub, one received request, the history and the export document.
+- **F13.10 An open admin interface.** An open admin page does not update by itself when an agent
+  changes the configuration; it shows the change the next time it reloads (on its next action, or
+  when reopened). Saving a stub that an agent changed in the meantime replaces the agent's version;
+  both saves are in history, so either can be got back with undo.
+
 ## 8. Screens, layout and navigation
 
 ### 8.1 Overall
@@ -738,8 +801,9 @@ From top to bottom:
 
 ### 9.1 Two surfaces
 
-- **N-1** Pho has two separate surfaces: the **admin interface** (for people, in a browser) and
-  the **mock-serving surface** (for the system under test).
+- **N-1** Pho has two separate surfaces: the **admin interface** (for people, in a browser, and
+  for AI agents through the agent interface, F13) and the **mock-serving surface** (for the
+  system under test).
 - **N-2** Each surface is reached at its own network address, and each address is
   independently configurable, so a stub for any path — including paths that look like admin
   pages — can never collide with the admin interface.
@@ -857,6 +921,10 @@ configuration at all:
   made the expected calls.
 - **Mock-serving surface** — what the system under test calls; behaves like the real service and
   is unauthenticated.
+- **Agent interface** — the part of the admin interface through which AI agents connect, using
+  the Model Context Protocol, and do everything a test author can (F13).
+- **AI agent** — an automated author, such as a coding assistant, working for a test author
+  through the agent interface.
 - **Admin interface** — the browser-based interface in which test authors manage stubs, groups,
   history, backups and received requests.
 - **System under test** — the software being tested, whose requests Pho answers.

@@ -78,4 +78,19 @@ public class ConfigHistoryIntegrationTests : IDisposable
         _context.Dispose();
         _connection.Dispose();
     }
+
+    [Fact]
+    public async Task Lists_persisted_revisions_oldest_first_without_their_configuration()
+    {
+        await AddStub("a");
+        await _history.RecordAsync("first");
+        await AddStub("b");
+        await _history.RecordAsync("second");
+
+        var history = await _history.ListAsync();
+
+        history.Revisions.Select(r => (r.Sequence, r.Summary)).Should().Equal((1, "first"), (2, "second"));
+        history.Revisions.Should().OnlyContain(r => r.CreatedAt > DateTimeOffset.UtcNow.AddMinutes(-1));
+        history.CurrentSequence.Should().Be(2);
+    }
 }

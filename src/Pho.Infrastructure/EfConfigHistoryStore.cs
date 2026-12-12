@@ -76,6 +76,19 @@ public sealed class EfConfigHistoryStore : IConfigHistoryStore
         await _context.ConfigRevisions.Where(r => r.Sequence > sequence).ExecuteDeleteAsync();
     }
 
+    public async Task<IReadOnlyList<ConfigRevisionInfo>> ListRevisionsAsync()
+    {
+        var records = await _context.ConfigRevisions.AsNoTracking()
+            .OrderBy(r => r.Sequence)
+            .Select(r => new { r.Sequence, r.CreatedAt, r.Summary })
+            .ToListAsync();
+
+        return records
+            .Select(r => new ConfigRevisionInfo(
+                r.Sequence, new DateTimeOffset(DateTime.SpecifyKind(r.CreatedAt, DateTimeKind.Utc)), r.Summary))
+            .ToList();
+    }
+
     public async Task<ConfigSnapshot?> GetRevisionSnapshotAsync(int sequence)
     {
         var record = await _context.ConfigRevisions.AsNoTracking()

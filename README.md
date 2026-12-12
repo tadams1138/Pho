@@ -12,6 +12,7 @@ Pho is a **mock web service** — a configurable stub server that imitates real 
 - Received-request log with filtering, paging and full request detail
 - JSON/XML body formatting and validation, Basic-auth header helper, spell-check hints, light/dark theme
 - Export/import for backup; runs as a single Docker container; works behind a reverse proxy
+- An MCP endpoint so AI agents (Claude Code and other MCP clients) can do everything the admin UI does
 
 **How to use it**
 
@@ -19,11 +20,17 @@ Pho is a **mock web service** — a configurable stub server that imitates real 
 2. Point the system under test at the mock-serving surface (port 8932) instead of the real service.
 3. Open the received-requests view to check what was called.
 
+Or let an AI agent do steps 1 and 3: point any MCP client at `http://<host>:8931/mcp` (Streamable HTTP, no credentials). For Claude Code:
+
+```bash
+claude mcp add --transport http pho http://localhost:8931/mcp
+```
+
 Deployment instructions follow; the full behavior is in [SPEC.md](SPEC.md). Contributors and AI agents: start with [AGENTS.md](AGENTS.md). Planned work is tracked in [TODO.md](TODO.md).
 
 ## Tech stack
 
-.NET 10 · ASP.NET Core · Blazor (Interactive Server) · EF Core + SQLite · xUnit + FluentAssertions.
+.NET 10 · ASP.NET Core · Blazor (Interactive Server) · EF Core + SQLite · MCP C# SDK · xUnit + FluentAssertions.
 
 ## Deploying with Docker Compose
 
@@ -130,6 +137,10 @@ The SQLite database is stored on a named Docker volume and persists across resta
 docker compose down       # stop, keep data
 docker compose down -v    # stop and delete the data volume
 ```
+
+### AI agents (MCP)
+
+The admin port also serves an MCP endpoint at `/mcp`, under the same sub-path when Pho runs behind a reverse proxy (e.g. `https://host/Pho/mcp`). It has no authentication, like the admin UI, so keep Pho on a trusted network. Agents get tools for every admin UI action and read-only resources (`pho://tree`, `pho://stubs/{id}`, `pho://received-requests/{id}`, `pho://history`, `pho://export`). Changes an agent makes show up in the same undo/redo history as changes made in the UI. See F13 in [SPEC.md](SPEC.md).
 
 ### Backup and restore
 

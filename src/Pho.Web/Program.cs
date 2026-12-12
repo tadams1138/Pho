@@ -4,6 +4,7 @@ using Pho.Domain;
 using Pho.Infrastructure;
 using Pho.Web;
 using Pho.Web.Components;
+using Pho.Web.Mcp;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,9 +38,13 @@ builder.Services.AddScoped<StubService>();
 builder.Services.AddScoped<GroupService>();
 builder.Services.AddScoped<TreeEditService>();
 builder.Services.AddScoped<ConfigHistoryService>();
+builder.Services.AddScoped<ConfigurationCommands>();
 builder.Services.AddSingleton<IMockTrafficPolicy>(new PortMockTrafficPolicy(mockPort));
 
 builder.Services.AddHealthChecks();
+
+// Agent interface (SPEC.md F13): an MCP endpoint over the same in-process services the UI uses.
+builder.Services.AddPhoMcp();
 
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 
@@ -113,6 +118,10 @@ app.MapGet("/export", async (IConfigPorter porter, HttpContext ctx) =>
     ctx.Response.Headers.ContentDisposition = "attachment; filename=pho-mocks.json";
     return Results.Text(json, "application/json");
 });
+
+// Agent interface on the admin surface only, so it honours the sub-path and its traffic is never
+// recorded as received requests (SPEC.md F13). No authentication, like the admin UI (U-2).
+app.MapMcp("/mcp");
 
 app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 

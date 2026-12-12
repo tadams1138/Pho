@@ -34,8 +34,9 @@ behavior. It is split into three layers; put each fact in the right one.
 
 .NET 10 (`net10.0`) · ASP.NET Core (hosts the mock-serving surface and in-process authoring
 services) · Blazor Web App, Interactive Server render mode · EF Core + SQLite · Dockerfile + Docker
-Compose · tests: xUnit + FluentAssertions **7.x (never 8.0.0+)**, Reqnroll (xUnit) for Gherkin,
-bUnit for UI scenarios, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory<Program>`) for
+Compose · agent interface: official C# MCP SDK `ModelContextProtocol.AspNetCore` 2.4.x (Streamable
+HTTP) · tests: xUnit + FluentAssertions **7.x (never 8.0.0+)**, Reqnroll (xUnit) for Gherkin,
+bUnit for UI scenarios, the `ModelContextProtocol` client for agent scenarios, `Microsoft.AspNetCore.Mvc.Testing` (`WebApplicationFactory<Program>`) for
 hosted-app tests. A future authentication candidate is Active Directory in front of the admin UI
 (not v1).
 
@@ -56,6 +57,8 @@ src/
   Pho.Domain/          entities + pure logic (matching, history, tree rules, drafts); no external deps
   Pho.Infrastructure/  EF Core DbContext (SQLite), repositories, porter, history store, retention pruning
   Pho.Web/             ASP.NET Core host: Blazor UI + mock-serving middleware + in-process app services
+    Mcp/               agent interface: PhoTools (tools), PhoResources (resources), PhoViews (read
+                       models), StubInput (tool input), McpJson + AddPhoMcp (registration)
 tests/
   Pho.Test.Unit/         pure in-memory logic tests (refs Pho.Domain)
   Pho.Test.Integration/  real SQLite/EF Core and WebApplicationFactory-hosted app
@@ -72,7 +75,9 @@ stub = `Stub`; matching rules = `RequestMatcher` (method `HttpMethodMatch`, path
 (`ParentGroupId`); received request = `ReceivedRequest` (`MatchOutcome` MatchedOne/NoMatch/Ambiguous,
 `MatchedStubIds`, `ResponseStatus`); configuration = `ConfigSnapshot`; configuration revision =
 `ConfigRevision` (stored as `ConfigRevisionRecord`: Sequence, CreatedAt, Summary, StateJson; current
-position in the single-row `HistoryState`); resolution = `MockResolver`/`MockServer`; editor draft =
+position in the single-row `HistoryState`); resolution = `MockResolver`/`MockServer`; configuration change (one action = one revision, shared by
+UI and agent interface) = `ConfigurationCommands` (refusal = `CommandRejectedException`); history
+list = `ConfigHistory`/`ConfigRevisionInfo`; agent interface = `Pho.Web.Mcp`; editor draft =
 `StubDraft`; tree = `GroupTree`, `TreeFlattener`, `TreeRow`, `TreeSelection`, `TreeDeletion`,
 `TreeMoveRules`, `TreeExpansion`, `TreeStubSelection`; Basic helper = `BasicAuth`; body helpers =
 `BodyFormatter`; import modes = `ImportMode.ReplaceAll/Merge`.
@@ -113,12 +118,42 @@ position in the single-row `HistoryState`); resolution = `MockResolver`/`MockSer
   (`AlwaysMockTrafficPolicy` double). Every request on the mock port is mock traffic, so stub paths
   never collide with UI routes; the mock branch ends before any admin middleware, so PathBase never
   affects matching.
-- **No public authoring API in v1.** Blazor components call in-process services directly
-  (`StubService`, `GroupService`, `TreeEditService`, `ConfigHistoryService`, `IReceivedRequestLog`,
-  `IConfigPorter`). Only the mock-serving surface, the `/export` download and `/health` are HTTP.
-  Each UI action calls the service(s) then `ConfigHistoryService.RecordAsync(summary)` once, so one
-  action is one revision. Body format/validate, spell-check (browser `spellcheck="true"`) and theme
-  are client-side concerns. Any future public API (cf. TODO #1) must stay distinct from this.
+- **No REST authoring API.** Blazor components call in-process services directly. Every
+  configuration change goes through `ConfigurationCommands` (`Pho.Domain`), which validates (via
+  `StubDraft.Validate`, plus unknown-id checks), performs the change through `StubService` /
+  `GroupService` / `TreeEditService` / `IConfigPorter`, and calls `ConfigHistoryService.RecordAsync`
+  once with the summary, so one action is one revision and the UI and the agent interface record
+  identical summaries. A refusal is a `CommandRejectedException` whose `Errors` are the editor's
+  messages; nothing is changed or recorded. Only the mock-serving surface, the `/export` download,
+  `/health` and the agent interface `/mcp` are HTTP. Body format/validate, spell-check (browser
+  `spellcheck="true"`) and theme are client-side concerns in the UI.
+- **Agent interface (SPEC.md F13).** `ModelContextProtocol.AspNetCore`: `AddPhoMcp()` registers
+  `AddMcpServer().WithHttpTransport().WithTools<PhoTools>(McpJson.Options).WithResources<PhoResources>()`;
+  `app.MapMcp("/mcp")` is mapped after the PathBase middleware, so it lives on the admin port and
+  under `Pho:PathBase` like `/health`, and never reaches `MockServingMiddleware`. No auth, always
+  on. The SDK's default (2026-07-28 protocol) is **stateless** Streamable HTTP: no sessions, so no
+  server-to-client resource-change notifications; each call resolves scoped services from its own
+  request scope. JSON is camelCase with enum names (`McpJson.Options`, based on
+  `McpJsonUtilities.DefaultOptions`).
+  - Tools: `list_tree`, `get_stub`, `create_stub`, `update_stub` (whole-definition replace),
+    `duplicate_stub`, `set_enabled`, `delete_items`, `move_items`, `add_group`, `get_history`,
+    `undo`, `redo`, `list_received_requests` (pageSize 1-200), `get_received_request`,
+    `clear_received_requests`, `export_configuration`, `import_configuration` (`ReplaceAll`/`Merge`),
+    `format_body` (`Json`/`Xml`), `basic_auth_rule`. No `rename_group` until the UI offers renaming
+    (TODO "Rename a group from the stubs screen").
+  - Stub shape: `StubInput` (in) / `StubView` (out, plus `id`) mirror the editor's fields (`method`,
+    `pathType`, `path`, `queryParams`/`requestHeaders` rules `{name,type,value,ignoreCase}`,
+    `bodyRule`, `status`, `responseHeaders`, `responseBody`), so `get_stub` output can be edited
+    and sent back to `update_stub`. Input becomes a `StubDraft`, so validation is the editor's.
+  - Errors: `CommandRejectedException` and unknown ids become `McpException`, which the SDK returns
+    as a tool result with `isError: true` and the message.
+  - Resources: `pho://tree`, `pho://history`, `pho://export`, templates `pho://stubs/{id}`,
+    `pho://received-requests/{id}`; JSON text, same shapes as the tools.
+  - An open Blazor circuit keeps its loaded state until its next `LoadAsync` (any action); it does
+    not observe agent changes live (SPEC.md F13.10).
+  - Tests: `McpEndpointTests` (Integration, `McpHost` = real app on in-memory SQLite + MCP client
+    over `WebApplicationFactory`'s handler); scenarios in `F13-Agent-access.feature`
+    (`AgentSteps`).
 - **Stubs have no priority.** Multiple enabled stubs matching one request is an error (HTTP 500 +
   logged + flagged in the UI), not resolved by ranking.
 - **History is whole-configuration** (`ConfigRevision`), not per-stub; this makes cascade-delete
@@ -202,3 +237,8 @@ Work still to be done is listed in [`TODO.md`](TODO.md), with each item's detail
 `TODO/<number>-<title>.md`. New feature ideas get the next number (highest + 1) and a
 detail file. When an item is fully implemented, describe the behavior in the spec,
 remove it from `TODO.md`, delete its detail file, and ask whether to renumber.
+
+## Lessons for shared skills
+
+- 2026-12-12 · dotnet-mcp · The official C# MCP SDK (`ModelContextProtocol.AspNetCore` 2.4.x) defaults `HttpServerTransportOptions.Stateless` to true as of the 2026-07-28 protocol revision (sessions removed from Streamable HTTP), so `notifications/resources/updated` and other server-initiated messages are unavailable unless you opt back into sessions for legacy clients; design resources as pull-only. Evidence: `HttpServerTransportOptions.Stateless` XML docs in ModelContextProtocol.AspNetCore 2.4.1; `src/Pho.Web/Mcp/McpJson.cs`.
+- 2026-12-12 · dotnet-mcp · Throwing `ModelContextProtocol.McpException` from a tool method returns a normal tool result with `isError: true` and the exception message (the model sees it and can self-correct); other exceptions are reported with a generic message. Map domain validation exceptions to `McpException` at the tool boundary. Evidence: `McpException` XML docs in ModelContextProtocol.Core 2.4.1; `src/Pho.Web/Mcp/PhoTools.cs` `Guard`.
