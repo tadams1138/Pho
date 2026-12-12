@@ -123,4 +123,21 @@ public class ReceivedRequestLogTests : IDisposable
         _context.Dispose();
         _connection.Dispose();
     }
+
+    [Fact]
+    public async Task Gets_one_request_in_full_by_id_or_null_when_unknown()
+    {
+        var recorded = Request("POST", "/orders", DateTime.UtcNow);
+        await _log.RecordAsync(recorded);
+
+        var found = await _log.GetAsync(recorded.Id);
+        var missing = await _log.GetAsync(Guid.NewGuid());
+
+        found.Should().NotBeNull();
+        found!.Method.Should().Be("POST");
+        found.Query.Should().Be("?x=1");
+        found.Headers.Should().ContainKey("Host");
+        found.Body.Should().Be("body");
+        missing.Should().BeNull();
+    }
 }

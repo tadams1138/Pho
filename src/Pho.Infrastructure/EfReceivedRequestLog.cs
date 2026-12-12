@@ -58,6 +58,9 @@ public sealed class EfReceivedRequestLog : IReceivedRequestLog
         return new PagedResult<ReceivedRequest>(items, total, page, pageSize);
     }
 
+    public Task<ReceivedRequest?> GetAsync(Guid id)
+        => _context.ReceivedRequests.AsNoTracking().FirstOrDefaultAsync(r => r.Id == id);
+
     public async Task ClearAsync()
     {
         await _context.ReceivedRequests.ExecuteDeleteAsync();

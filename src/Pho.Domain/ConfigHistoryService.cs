@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace Pho.Domain;
@@ -27,6 +29,14 @@ public sealed class ConfigHistoryService
         var next = current + 1;
         await _store.AppendRevisionAsync(next, summary, snapshot);
         await _store.SetCurrentSequenceAsync(next);
+    }
+
+    /// <summary>Every revision, oldest first, with the current position (H-1, H-3).</summary>
+    public async Task<ConfigHistory> ListAsync()
+    {
+        var revisions = await _store.ListRevisionsAsync();
+        var current = await _store.GetCurrentSequenceAsync();
+        return new ConfigHistory(revisions, current, current > 0, revisions.Any(r => r.Sequence == current + 1));
     }
 
     public async Task<bool> CanUndoAsync()
@@ -62,3 +72,7 @@ public sealed class ConfigHistoryService
         await _store.SetCurrentSequenceAsync(target);
     }
 }
+
+/// <summary>The configuration history as a list: every revision and where the live configuration is.</summary>
+public sealed record ConfigHistory(
+    IReadOnlyList<ConfigRevisionInfo> Revisions, int CurrentSequence, bool CanUndo, bool CanRedo);

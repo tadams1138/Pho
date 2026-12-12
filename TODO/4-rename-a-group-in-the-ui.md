@@ -50,7 +50,8 @@ From `tests/Pho.Test.Acceptance/Features/F03-Nested-groups.feature` (it was tagg
 - `dotnet build` is warning-free and `dotnet test` passes.
 
 ## Technical notes
-- Add a rename action to the group row (inline edit or small form) calling `GroupService.RenameAsync` then `ConfigHistoryService.RecordAsync`.
+- Add `ConfigurationCommands.RenameGroupAsync(id, name)` (validates a non-blank name and a known id, calls `GroupService.RenameAsync`, records one revision), and a rename action on the group row (inline edit or small form) calling it.
+- Parity with the agent interface (SPEC.md F13.3): add a `rename_group` MCP tool in `src/Pho.Web/Mcp/PhoTools.cs` calling the same command, list it in `McpEndpointTests.ExpectedTools` and the operations table of `F13-Agent-access.feature`, and drop the "Renaming a group is not offered" sentence from F13.3.
 - Add an undo scenario for rename.
 
 ## Out of scope

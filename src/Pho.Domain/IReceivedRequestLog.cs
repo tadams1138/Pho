@@ -17,5 +17,8 @@ public interface IReceivedRequestLog
 
     Task<PagedResult<ReceivedRequest>> QueryAsync(string? method, string? pathContains, int page, int pageSize);
 
+    /// <summary>One received request in full, or null when there is none with that id.</summary>
+    Task<ReceivedRequest?> GetAsync(System.Guid id);
+
     Task ClearAsync();
 }
